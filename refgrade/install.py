@@ -117,5 +117,26 @@ def main():
           "then Workspace > Scripts > Color > RefGrade.")
 
 
+def _pause(yes):
+    # keep the window open when the installer was double-clicked
+    if not yes and sys.stdin and sys.stdin.isatty():
+        try:
+            input("\nPress Enter to close...")
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
-    main()
+    _yes = "--yes" in sys.argv
+    try:
+        main()
+    except SystemExit:
+        _pause(_yes)
+        raise
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        print("\n[!!] Install failed - send a screenshot of this window.")
+        _pause(_yes)
+        sys.exit(1)
+    _pause(_yes)
