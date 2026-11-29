@@ -247,10 +247,14 @@ def _tone_curve(ls, lr, n=256):
     return grid, np.clip(y, 0.0, 1.0)
 
 
-class MatchModel(object):
-    """Maps a source frame's colour distribution onto a reference's."""
+class BaseModel(object):
+    """Parametric match (tone curve + per-band chroma transfer).
 
-    def __init__(self, src_display, ref_display, strength=0.8):
+    Smooth and well-behaved everywhere, so it is the fallback for colours
+    the frame doesn't contain; the detailed match is done by MatchModel.
+    """
+
+    def __init__(self, src_display, ref_display, strength=1.0):
         self.strength = float(np.clip(strength, 0.0, 1.0))
         # all pixels: crushed blacks / clipped highs are part of a look
         s = linear_to_oklab(display_to_linear(np.clip(src_display, 0.0, 1.0)))
@@ -285,6 +289,155 @@ class MatchModel(object):
         out[:, 0] = np.interp(lab[:, 0], self.curve_x, self.curve_y)
         out[:, 1:] = new_ab
         y = linear_to_display(_gamut_compress(out))
+        return x + self.strength * (y - x)
+
+
+# --- detailed match: sliced optimal transport + skin protection -------------
+
+def _hue_c(lab):
+    return np.arctan2(lab[:, 2], lab[:, 1]), np.hypot(lab[:, 1], lab[:, 2])
+
+
+def skin_weight(lab):
+    """Soft 0..1 membership for skin-like colours in Oklab."""
+    h, c = _hue_c(lab)
+    hd = np.angle(np.exp(1j * (h - np.radians(50.0))))
+    w = np.exp(-0.5 * (hd / np.radians(26.0)) ** 2)
+    # low floor: flat / log-ish footage has very faint skin saturation
+    w *= np.clip((c - 0.004) / 0.008, 0, 1) * np.clip((0.2 - c) / 0.05, 0, 1)
+    w *= np.clip((lab[:, 0] - 0.18) / 0.08, 0, 1) * np.clip((0.95 - lab[:, 0]) / 0.08, 0, 1)
+    return w
+
+
+def sliced_ot(x, ref, iters=40, seed=7):
+    """Move point cloud x so its distribution matches ref (Pitie IDT)."""
+    rs = np.random.RandomState(seed)
+    x = x.copy()
+    qs = np.linspace(0, 1, 512)
+    for i in range(iters):
+        q, _ = np.linalg.qr(rs.normal(size=(3, 3)))
+        xp = x @ q
+        rp = ref @ q
+        for j in range(3):
+            order = np.argsort(xp[:, j])
+            ranks = np.empty(len(x))
+            ranks[order] = (np.arange(len(x)) + 0.5) / len(x)
+            xp[:, j] = np.interp(ranks, qs, np.quantile(rp[:, j], qs))
+        x = xp @ q.T
+    return x
+
+
+def _trilinear(table, x, n):
+    """Sample an (n^3, 3) table (red fastest) at display points x."""
+    t = table.reshape(n, n, n, 3)  # [b, g, r]
+    p = np.clip(x, 0, 1) * (n - 1)
+    i = np.minimum(p.astype(int), n - 2)
+    f = p - i
+    out = np.zeros_like(x)
+    for dr in (0, 1):
+        for dg in (0, 1):
+            for db in (0, 1):
+                w = ((f[:, 0] if dr else 1 - f[:, 0]) * (f[:, 1] if dg else 1 - f[:, 1])
+                     * (f[:, 2] if db else 1 - f[:, 2]))
+                out += w[:, None] * t[i[:, 2] + db, i[:, 1] + dg, i[:, 0] + dr]
+    return out
+
+
+class MatchModel(object):
+    """Reference match used for the grade.
+
+    1. Sliced optimal transport in Oklab moves the frame's full 3D colour
+       cloud onto the reference's (keeps multi-colour looks like teal/orange
+       instead of averaging them).
+    2. Skin-coloured pixels keep a skin hue, shifted toward the reference's
+       skin, so faces never go teal/grey.
+    3. The per-pixel result is regressed onto a smooth 3D grid (Gaussian
+       kernel), falling back to the parametric BaseModel where the frame has
+       no colours - no tearing, banding or wild extrapolation.
+    """
+
+    GRID = 25
+    SIGMA = 0.07
+
+    def __init__(self, src_display, ref_display, strength=0.8):
+        self.strength = float(np.clip(strength, 0.0, 1.0))
+        self.base = BaseModel(src_display, ref_display, 1.0)
+        rs = np.random.RandomState(3)
+        src = np.clip(src_display, 0, 1)
+        ref = np.clip(ref_display, 0, 1)
+        if len(src) > 6000:
+            src = src[rs.choice(len(src), 6000, replace=False)]
+        if len(ref) > 20000:
+            ref = ref[rs.choice(len(ref), 20000, replace=False)]
+        s_lab = linear_to_oklab(display_to_linear(src))
+        r_lab = linear_to_oklab(display_to_linear(ref))
+        # white-balance the frame first (remove its own cast), like a colorist
+        # would before a look, so faces and neutrals separate from each other
+        s_bal = s_lab.copy()
+        s_bal[:, 1:] -= self._cast(s_lab)
+        t_lab = sliced_ot(s_bal, r_lab)
+        t_lab = self._protect_skin(s_lab, r_lab, t_lab)
+        target = linear_to_display(_gamut_compress(t_lab))
+        self.table = self._fit_grid(src, target - src)
+
+    @staticmethod
+    def _cast(lab):
+        """Colour cast estimate: mean a/b of the near-neutral mid-tones."""
+        _, c = _hue_c(lab)
+        m = (c < 0.06) & (lab[:, 0] > 0.2) & (lab[:, 0] < 0.9)
+        return lab[m, 1:].mean(axis=0) if m.sum() > 50 else np.zeros(2)
+
+    @classmethod
+    def _protect_skin(cls, s_lab, r_lab, t_lab):
+        """Keep faces skin-coloured, taking colour + level from the reference.
+
+        Skin is detected after removing each image's own colour cast (a green
+        or magenta tinted frame still has skin in it). Skin pixels then get
+        the reference's skin colour plus their own variation, and their
+        brightness is set so the average face lands at the reference face's
+        level.
+        """
+        s_n = s_lab.copy()
+        s_n[:, 1:] -= cls._cast(s_lab)
+        r_n = r_lab.copy()
+        r_n[:, 1:] -= cls._cast(r_lab)
+        ws = skin_weight(s_n)
+        wr = skin_weight(r_n)
+        if ws.sum() < 20:
+            return t_lab
+        wmean = lambda v, w: (v * w[:, None]).sum(0) / w.sum()
+        s_skin = wmean(s_n, ws)
+        if wr.sum() > 0.003 * len(r_lab):
+            r_skin = wmean(r_lab, wr)              # reference skin incl. its grade
+        else:
+            r_skin = s_skin.copy()
+            r_skin[1:] += cls._cast(r_lab)
+        skin = np.empty_like(t_lab)
+        t_skin_l = (t_lab[:, 0] * ws).sum() / ws.sum()
+        skin[:, 0] = t_lab[:, 0] + 0.8 * (r_skin[0] - t_skin_l)
+        skin[:, 1:] = r_skin[1:] + 0.8 * (s_n[:, 1:] - s_skin[1:])
+        w = ws[:, None]
+        return t_lab * (1 - w) + skin * w
+
+    def _fit_grid(self, src, disp):
+        n = self.GRID
+        g = lut_grid(n)
+        prior = self.base.apply(g) - g
+        lam = 3.0
+        out = np.empty_like(g)
+        inv = 1.0 / (2 * self.SIGMA ** 2)
+        s2 = (src ** 2).sum(1)
+        for a in range(0, len(g), 2048):
+            gg = g[a:a + 2048]
+            d2 = (gg ** 2).sum(1)[:, None] + s2[None, :] - 2 * gg @ src.T
+            k = np.exp(-np.maximum(d2, 0) * inv)
+            num = k @ disp + lam * prior[a:a + 2048]
+            out[a:a + 2048] = num / (k.sum(1)[:, None] + lam)
+        return out
+
+    def apply(self, display_rgb):
+        x = np.clip(np.asarray(display_rgb, dtype=np.float64), 0.0, 1.0)
+        y = np.clip(x + _trilinear(self.table, x, self.GRID), 0.0, 1.0)
         return x + self.strength * (y - x)
 
 
