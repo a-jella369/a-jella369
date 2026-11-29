@@ -221,7 +221,7 @@ def test_grader_builds_three_nodes(env):
     items = [FakeItem(3, str(lut_root)), FakeItem(1, str(lut_root)), FakeItem(4, str(lut_root))]
     res = FakeResolve(FakeProject(FakeTimeline(items), frame))
     msg = rg.Grader(res, log=lambda m: None).run(ref, "Sony_SLog3_SGamut3Cine", 0.8, all_clips=True)
-    assert "Graded 2 clip(s)" in msg and "skipped 1" in msg
+    assert "Graded 2 clip(s)" in msg and "fewer than 3 nodes" in msg
     it = items[0]
     assert it.luts[1].endswith("Sony_SLog3_SGamut3Cine.cube")
     assert it.luts[3].startswith(os.path.join("RefGrade", "Looks"))

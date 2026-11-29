@@ -132,7 +132,39 @@ def _gamut_compress(lab):
 # Image loading
 # ---------------------------------------------------------------------------
 
-def load_image(path, max_side=480):
+def crop_borders(img, tol=0.03):
+    """Strip flat edge rows/columns (letterbox bars, player/app UI frames).
+
+    A row or column counts as border while it is nearly uniform (low spread)
+    - black bars, grey UI chrome, white margins - starting from each edge.
+    """
+    h, w = img.shape[:2]
+    lum = img @ np.array(_LUMA)
+
+    def flat(lines):
+        return lines.std(axis=1) < tol
+
+    rows = flat(lum)
+    cols = flat(lum.T)
+    top = 0
+    while top < h and rows[top]:
+        top += 1
+    bot = h
+    while bot > top and rows[bot - 1]:
+        bot -= 1
+    left = 0
+    while left < w and cols[left]:
+        left += 1
+    right = w
+    while right > left and cols[right - 1]:
+        right -= 1
+    # never crop away most of the picture
+    if (bot - top) < 0.3 * h or (right - left) < 0.3 * w:
+        return img
+    return img[top:bot, left:right]
+
+
+def load_image(path, max_side=480, crop=True):
     from PIL import Image
 
     im = Image.open(path)
@@ -141,7 +173,10 @@ def load_image(path, max_side=480):
     s = max_side / float(max(w, h))
     if s < 1:
         im = im.resize((max(1, int(w * s)), max(1, int(h * s))), Image.BILINEAR)
-    return np.asarray(im, dtype=np.float64).reshape(-1, 3) / 255.0
+    a = np.asarray(im, dtype=np.float64) / 255.0
+    if crop:
+        a = crop_borders(a)
+    return a.reshape(-1, 3)
 
 
 def _usable(px):
@@ -466,15 +501,23 @@ class Grader(object):
             n = _call(item, "GetNumNodes")
         return int(n or 0)
 
-    def set_lut(self, item, node, rel_path):
+    def set_lut(self, item, node, rel_path, wait=0.0):
+        """Try every path spelling Resolve accepts; optionally keep retrying
+        (with LUT list refreshes) while Resolve discovers a just-written LUT."""
         g = self._graph(item)
-        ok = _call(g, "SetLUT", node, rel_path) if g else None
-        if not ok:
-            ok = _call(item, "SetLUT", node, rel_path)
-        if not ok:
-            # some versions want the absolute path
-            ok = _call(item, "SetLUT", node, os.path.join(os.path.dirname(self.lut_dir), rel_path))
-        return bool(ok)
+        abs_path = os.path.join(os.path.dirname(self.lut_dir), rel_path)
+        variants = [rel_path, rel_path.replace("\\", "/"), abs_path, abs_path.replace("\\", "/")]
+        deadline = time.time() + wait
+        while True:
+            for v in variants:
+                if g and _call(g, "SetLUT", node, v):
+                    return True
+                if _call(item, "SetLUT", node, v):
+                    return True
+            if time.time() >= deadline:
+                return False
+            self.refresh_luts()
+            time.sleep(0.5)
 
     def set_cdl(self, item, node, cdl):
         f = lambda v: " ".join("%.5f" % x for x in v)
@@ -519,6 +562,9 @@ class Grader(object):
                 "Tip: grab a still of an empty 3-node tree and apply it to all clips once."
                 % (n, NODES_NEEDED, NODES_NEEDED))
 
+        if n > NODES_NEEDED:
+            self.log("Note: this clip has %d nodes. Nodes after 3 are still active and change the "
+                     "frame being analysed - best results on a clean 3-node tree." % n)
         self.refresh_luts()
         cam_rel = os.path.join(APP, "Cameras", camera_key + ".cube")
         ident_rel = os.path.join(APP, "Cameras", "Rec709_Identity.cube")
@@ -568,19 +614,35 @@ class Grader(object):
         self.refresh_luts()
         look_rel = os.path.join(APP, "Looks", name + "_look.cube")
 
-        # 4) apply to clips
-        done, skipped = 0, 0
-        for it in items:
+        # 4) apply to clips (first LUT use waits for Resolve to discover it)
+        done, problems = 0, []
+        wait = 8.0
+        for n_it, it in enumerate(items):
             if self.num_nodes(it) < NODES_NEEDED:
-                skipped += 1
+                problems.append("clip %d: has fewer than %d nodes" % (n_it + 1, NODES_NEEDED))
                 continue
-            ok = self.set_lut(it, 1, cam_rel) and self.set_cdl(it, 2, cdl) and self.set_lut(it, 3, look_rel)
+            steps = []
+            if not self.set_lut(it, 1, cam_rel):
+                steps.append("camera LUT on node 1")
+            if not self.set_cdl(it, 2, cdl):
+                steps.append("CDL on node 2")
+            if not self.set_lut(it, 3, look_rel, wait=wait):
+                steps.append("look LUT on node 3")
+            else:
+                wait = 0.0
             self.label_nodes(it)
-            done += 1 if ok else 0
-            skipped += 0 if ok else 1
-        msg = ("Graded %d clip(s)%s.\nCDL  slope %s  offset %s  power %s  sat %.3f\nLook LUT: %s"
-               % (done, (", skipped %d (need %d nodes)" % (skipped, NODES_NEEDED)) if skipped else "",
-                  _fmt(cdl["slope"]), _fmt(cdl["offset"]), _fmt(cdl["power"]), cdl["sat"], look_rel))
+            if steps:
+                problems.append("clip %d: Resolve refused %s" % (n_it + 1, ", ".join(steps)))
+            else:
+                done += 1
+        msg = ("Graded %d clip(s).\nCDL  slope %s  offset %s  power %s  sat %.3f\nLook LUT: %s"
+               % (done, _fmt(cdl["slope"]), _fmt(cdl["offset"]), _fmt(cdl["power"]), cdl["sat"], look_rel))
+        if problems:
+            msg += "\nProblems:\n  " + "\n  ".join(problems[:10])
+            if any("look LUT" in p for p in problems):
+                msg += ("\nThe look was saved but Resolve hadn't picked it up. Open Project Settings > "
+                        "Color Management > Update Lists, then right-click node 3 > LUT > RefGrade > Looks "
+                        "and pick %s" % os.path.basename(look_rel))
         self.log(msg)
         return msg
 
