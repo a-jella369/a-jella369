@@ -1,0 +1,174 @@
+{
+	Tools = ordered() {
+		VideoIn = PipeRouter {
+			ViewInfo = PipeRouterInfo { Pos = { 0, 16.5 } },
+		},
+		Text1 = TextPlus {
+			Inputs = {
+				GlobalOut = Input { Value = 300, },
+				Width = Input { Value = 1920, },
+				Height = Input { Value = 1080, },
+				UseFrameFormatSettings = Input { Value = 1, },
+				Center = Input { Value = { 0.25, 0.7 }, },
+				StyledText = Input { Value = "TEXT ONE", },
+				Font = Input { Value = "Impact", },
+				Style = Input { Value = "Regular", },
+				Size = Input { Value = 0.05, },
+				VerticalJustificationNew = Input { Value = 3, },
+				HorizontalJustificationNew = Input { Value = 3, },
+				Red1 = Input { Value = 1, },
+				Green1 = Input { Value = 1, },
+				Blue1 = Input { Value = 1, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 110, -82.5 } },
+		},
+		Merge1 = Merge {
+			Inputs = {
+				Background = Input { SourceOp = "VideoIn", Source = "Output", },
+				Foreground = Input { SourceOp = "Text1", Source = "Output", },
+				PerformDepthMerge = Input { Value = 0, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 110, 16.5 } },
+		},
+		Text2 = TextPlus {
+			Inputs = {
+				GlobalOut = Input { Value = 300, },
+				Width = Input { Value = 1920, },
+				Height = Input { Value = 1080, },
+				UseFrameFormatSettings = Input { Value = 1, },
+				Center = Input { Value = { 0.72, 0.62 }, },
+				StyledText = Input { Value = "TEXT TWO", },
+				Font = Input { Value = "Impact", },
+				Style = Input { Value = "Regular", },
+				Size = Input { Value = 0.055, },
+				VerticalJustificationNew = Input { Value = 3, },
+				HorizontalJustificationNew = Input { Value = 3, },
+				Red1 = Input { Value = 1, },
+				Green1 = Input { Value = 1, },
+				Blue1 = Input { Value = 1, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 220, -82.5 } },
+		},
+		Merge2 = Merge {
+			Inputs = {
+				Background = Input { SourceOp = "Merge1", Source = "Output", },
+				Foreground = Input { SourceOp = "Text2", Source = "Output", },
+				PerformDepthMerge = Input { Value = 0, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 220, 16.5 } },
+		},
+		Text3 = TextPlus {
+			Inputs = {
+				GlobalOut = Input { Value = 300, },
+				Width = Input { Value = 1920, },
+				Height = Input { Value = 1080, },
+				UseFrameFormatSettings = Input { Value = 1, },
+				Center = Input { Value = { 0.32, 0.3 }, },
+				StyledText = Input { Value = "TEXT THREE", },
+				Font = Input { Value = "Impact", },
+				Style = Input { Value = "Regular", },
+				Size = Input { Value = 0.07, },
+				VerticalJustificationNew = Input { Value = 3, },
+				HorizontalJustificationNew = Input { Value = 3, },
+				Red1 = Input { Value = 1, },
+				Green1 = Input { Value = 1, },
+				Blue1 = Input { Value = 1, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 330, -82.5 } },
+		},
+		Merge3 = Merge {
+			Inputs = {
+				Background = Input { SourceOp = "Merge2", Source = "Output", },
+				Foreground = Input { SourceOp = "Text3", Source = "Output", },
+				PerformDepthMerge = Input { Value = 0, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 330, 16.5 } },
+		},
+		Text4 = TextPlus {
+			Inputs = {
+				GlobalOut = Input { Value = 300, },
+				Width = Input { Value = 1920, },
+				Height = Input { Value = 1080, },
+				UseFrameFormatSettings = Input { Value = 1, },
+				Center = Input { Value = { 0.72, 0.2 }, },
+				StyledText = Input { Value = "TEXT FOUR", },
+				Font = Input { Value = "Impact", },
+				Style = Input { Value = "Regular", },
+				Size = Input { Value = 0.08, },
+				VerticalJustificationNew = Input { Value = 3, },
+				HorizontalJustificationNew = Input { Value = 3, },
+				Red1 = Input { Value = 1, },
+				Green1 = Input { Value = 1, },
+				Blue1 = Input { Value = 1, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 440, -82.5 } },
+		},
+		Merge4 = Merge {
+			Inputs = {
+				Background = Input { SourceOp = "Merge3", Source = "Output", },
+				Foreground = Input { SourceOp = "Text4", Source = "Output", },
+				PerformDepthMerge = Input { Value = 0, },
+			},
+			ViewInfo = OperatorInfo { Pos = { 440, 16.5 } },
+		},
+		CamZoom = Transform {
+			Inputs = {
+				Center = Input { SourceOp = "CamZoomXYPath", Source = "Value", },
+				Size = Input { SourceOp = "CamZoomSize", Source = "Value", },
+				MotionBlur = Input { Value = 1, },
+				Quality = Input { Value = 4, },
+				ShutterAngle = Input { Value = 180, },
+				Input = Input { SourceOp = "Merge4", Source = "Output", },
+			},
+			ViewInfo = OperatorInfo { Pos = { 550, 16.5 } },
+		},
+		CamZoomXYPath = XYPath {
+			ShowKeyPoints = false,
+			DrawMode = "ModifyOnly",
+			Inputs = {
+				X = Input { SourceOp = "CamZoomX", Source = "Value", },
+				Y = Input { SourceOp = "CamZoomY", Source = "Value", },
+			},
+		},
+		CamZoomX = BezierSpline {
+			SplineColor = { Red = 255, Green = 0, Blue = 0 },
+			NameSet = true,
+			KeyFrames = {
+					[0] = { 1.2500, RH = { 13.333, 1.2500 } },
+					[40] = { 1.2500, LH = { 26.667, 1.2500 }, RH = { 46.000, 1.2500 } },
+					[58] = { -0.0720, LH = { 52.000, -0.0720 }, RH = { 70.333, -0.0720 } },
+					[95] = { -0.0720, LH = { 82.667, -0.0720 }, RH = { 101.667, -0.0720 } },
+					[115] = { 0.8240, LH = { 108.333, 0.8240 }, RH = { 126.667, 0.8240 } },
+					[150] = { 0.8240, LH = { 138.333, 0.8240 }, RH = { 158.333, 0.8240 } },
+					[175] = { 0.5000, LH = { 166.667, 0.5000 } },
+			}
+		},
+		CamZoomY = BezierSpline {
+			SplineColor = { Red = 0, Green = 255, Blue = 0 },
+			NameSet = true,
+			KeyFrames = {
+					[0] = { -0.1000, RH = { 13.333, -0.1000 } },
+					[40] = { -0.1000, LH = { 26.667, -0.1000 }, RH = { 46.000, -0.1000 } },
+					[58] = { 0.1880, LH = { 52.000, 0.1880 }, RH = { 70.333, 0.1880 } },
+					[95] = { 0.1880, LH = { 82.667, 0.1880 }, RH = { 101.667, 0.1880 } },
+					[115] = { 0.8600, LH = { 108.333, 0.8600 }, RH = { 126.667, 0.8600 } },
+					[150] = { 0.8600, LH = { 138.333, 0.8600 }, RH = { 158.333, 0.8600 } },
+					[175] = { 0.5000, LH = { 166.667, 0.5000 } },
+			}
+		},
+		CamZoomSize = BezierSpline {
+			SplineColor = { Red = 225, Green = 0, Blue = 225 },
+			NameSet = true,
+			KeyFrames = {
+					[0] = { 3.0000, RH = { 13.333, 3.0000 } },
+					[40] = { 3.0000, LH = { 26.667, 3.0000 }, RH = { 46.000, 3.0000 } },
+					[58] = { 2.6000, LH = { 52.000, 2.6000 }, RH = { 70.333, 2.6000 } },
+					[95] = { 2.6000, LH = { 82.667, 2.6000 }, RH = { 101.667, 2.6000 } },
+					[115] = { 1.8000, LH = { 108.333, 1.8000 }, RH = { 126.667, 1.8000 } },
+					[150] = { 1.8000, LH = { 138.333, 1.8000 }, RH = { 158.333, 1.8000 } },
+					[175] = { 1.0000, LH = { 166.667, 1.0000 } },
+			}
+		},
+	},
+	ActiveTool = "CamZoom"
+}
